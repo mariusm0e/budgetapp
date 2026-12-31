@@ -111,16 +111,13 @@ export function suggestNames(expenses, budgetId, query = '', limit = 6) {
   return [...seen.values()].sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
+/** Alle benutzten Kategorien, alphabetisch. "essen" und "Essen" gelten als dieselbe. */
 export function categories(expenses) {
   const seen = new Map();
   for (const { category } of expenses) {
-    if (!category) continue;
-    const key = category.toLowerCase();
-    const c = seen.get(key) ?? { name: category, count: 0 };
-    c.count++;
-    seen.set(key, c);
+    if (category && !seen.has(category.toLowerCase())) seen.set(category.toLowerCase(), category);
   }
-  return [...seen.values()].sort((a, b) => b.count - a.count).map((c) => c.name);
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, 'de'));
 }
 
 // ---- Dateien im Daten-Repo ----

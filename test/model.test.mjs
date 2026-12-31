@@ -67,6 +67,11 @@ test('Vorschläge: gleiches Budget zuerst, letzte Kategorie', () => {
   assert.deepEqual(M.suggestNames(list, 'b', 'co').map((s) => s.name), ['Coop']);
 });
 
+test('Kategorien: alphabetisch, ohne Leere und Doppelte', () => {
+  const list = ['Reisen', '', 'Essen', 'essen', 'Äpfel'].map((category, i) => exp('2026-12-01', i, { category }));
+  assert.deepEqual(M.categories(list), ['Äpfel', 'Essen', 'Reisen']);
+});
+
 test('Unbrauchbare Dateien werden erkannt', () => {
   assert.equal(M.readDoc('expenses/2026-12/a.json', '{kaputt'), null);
   assert.equal(M.readDoc('expenses/2026-12/a.json', '{"name":"x","budget":"b","amount":1.5,"date":"2026-12-01"}'), null);

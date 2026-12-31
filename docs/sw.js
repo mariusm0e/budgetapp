@@ -1,5 +1,5 @@
 // Hält die App offline verfügbar. VERSION und FILES schreibt tools/stamp.mjs.
-const VERSION = '5a1bd0256a8f';
+const VERSION = '052e75bc87c4';
 const FILES = [
   './',
   'icons/icon-192.png',

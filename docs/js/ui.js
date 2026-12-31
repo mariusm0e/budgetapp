@@ -240,7 +240,22 @@ function expenseForm(s, existing, values, budgets) {
   const name = h('input', {
     id: 'name', enterkeyhint: 'done', autocomplete: 'off', maxlength: 100, required: true, value: values.name, oninput: () => showNames(),
   });
-  const category = h('input', { id: 'category', autocomplete: 'off', maxlength: 50, value: values.category, oninput: () => showCategories() });
+  // Kategorien stammen aus den vorhandenen Ausgaben; eine neue steht nach dem Speichern überall zur Auswahl.
+  const NEW = '\n'; // kann kein Kategoriename sein
+  const allCategories = categories(s.expenses);
+  const known = (c) => allCategories.find((x) => x.toLowerCase() === c.toLowerCase()) ?? c;
+  const category = h('select', { id: 'category', onchange: () => showNewCategory(true) },
+    h('option', { value: '' }, 'Keine'),
+    allCategories.map((c) => h('option', { value: c }, c)),
+    h('option', { value: NEW }, '+ Neue Kategorie …'));
+  category.value = known(values.category);
+  const newCategory = h('input', { id: 'new-category', autocomplete: 'off', maxlength: 50 });
+  const newCategoryField = field('Neue Kategorie', newCategory);
+  const showNewCategory = (focus) => {
+    newCategoryField.hidden = category.value !== NEW;
+    if (focus && category.value === NEW) newCategory.focus();
+  };
+  showNewCategory(false);
   const comment = h('input', { id: 'comment', autocomplete: 'off', maxlength: 500, value: values.comment });
   const date = h('input', { id: 'date', type: 'date', required: true, value: values.date });
 
@@ -250,19 +265,12 @@ function expenseForm(s, existing, values, budgets) {
       type: 'button', class: 'chip', onclick: () => {
         name.value = n.name;
         name.setCustomValidity('');
-        if (!category.value) category.value = n.category;
-        showNames(); showCategories();
+        if (!category.value) category.value = known(n.category);
+        showNames();
       },
     }, n.name)));
 
-  const allCategories = categories(s.expenses);
-  const cats = h('div', { class: 'chips' });
-  const showCategories = () => {
-    const q = category.value.trim().toLowerCase();
-    cats.replaceChildren(...allCategories.filter((c) => c.toLowerCase().includes(q) && c.toLowerCase() !== q).slice(0, 6)
-      .map((c) => h('button', { type: 'button', class: 'chip', onclick: () => { category.value = c; showCategories(); } }, c)));
-  };
-  showNames(); showCategories();
+  showNames();
 
   const submit = onSubmit(async () => {
     const rappen = parseAmount(amount.value);
@@ -276,10 +284,13 @@ function expenseForm(s, existing, values, budgets) {
     if (budget.archived && monthOf(date.value) > budget.archived) {
       return invalid(date, `«${budget.name}» ist seit ${formatMonth(budget.archived)} archiviert`);
     }
-    const typed = category.value.trim();
+    if (category.value === NEW && !newCategory.value.trim()) {
+      return invalid(newCategory, 'Bitte einen Namen für die Kategorie eingeben');
+    }
+    const chosen = category.value === NEW ? known(newCategory.value.trim()) : category.value;
     const next = {
       budget: budgetId, amount: rappen, name: name.value.trim(), date: date.value,
-      category: allCategories.find((c) => c.toLowerCase() === typed.toLowerCase()) ?? typed,
+      category: chosen === known(values.category) ? values.category : chosen,
       comment: comment.value.trim(),
     };
     localStorage.setItem('lastBudget', budgetId);
@@ -304,7 +315,7 @@ function expenseForm(s, existing, values, budgets) {
           }), b.name))),
       h('label', { class: 'amount-row' }, h('span', {}, 'CHF'), amount),
       field('Name', name), names,
-      field('Kategorie (optional)', category), cats,
+      field('Kategorie (optional)', category), newCategoryField,
       field('Kommentar (optional)', comment),
       field('Datum', date),
       existing?.by && h('p', { class: 'muted' }, `Erfasst von ${existing.by}`),
