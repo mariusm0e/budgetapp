@@ -50,13 +50,33 @@ const routes = {
 const live = new Set([overview, budgetPage, conflictsPage]);
 let page = overview;
 
+function parseHash() {
+  try {
+    return location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+  } catch { return ['']; } // unvollständiger Link, z. B. "#/%"
+}
+
 function build() {
-  const [name, ...args] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
-  page = store.meta.author ? routes[name] ?? overview : settingsPage;
+  const [name, ...args] = parseHash();
+  page = !store.meta.author ? settingsPage : Object.hasOwn(routes, name) ? routes[name] : overview;
   const next = document.createElement('div');
-  next.append(...[page(store.snapshot(), ...args)].flat().filter(Boolean));
+  try {
+    next.append(...[page(store.snapshot(), ...args)].flat().filter(Boolean));
+  } catch (err) {
+    // Ein Anzeigefehler darf den Abgleich nicht verhindern: Vielleicht bringt gerade der die Korrektur.
+    console.error(err);
+    next.replaceChildren(...errorPage());
+  }
   return next;
 }
+
+const errorPage = () => [
+  h('header', {}, h('h1', {}, 'Budget')),
+  h('main', {},
+    h('p', { class: 'banner' }, 'Diese Seite konnte nicht angezeigt werden. Deine Eingaben sind auf diesem Gerät gespeichert.'),
+    link('#/', { class: 'quiet' }, 'Zur Übersicht'),
+    link('#/einstellungen', { class: 'quiet' }, 'Einstellungen')),
+];
 
 function render() {
   app.replaceChildren(...build().childNodes);
@@ -80,6 +100,10 @@ function refresh() {
 // ---- Abgleich ----
 
 let running = null, again = false;
+let verified = null; // Repo, das seit dem Start als privat bestätigt wurde
+
+/** Abgleich, Repo-Wechsel und Löschen laufen nie gleichzeitig, auch nicht in mehreren Tabs. */
+const exclusive = (fn) => navigator.locks.request('budget-sync', fn);
 
 const configured = () => Boolean(store.meta.repo && store.meta.token);
 
@@ -91,8 +115,17 @@ async function runSync() {
     do {
       again = false;
       try {
-        const { repo, token } = store.meta;
-        await navigator.locks.request('budget-sync', () => sync(store, new GitHub({ repo, token })));
+        await exclusive(async () => {
+          await store.loadIfStale();
+          if (!configured()) return;
+          const { repo, token } = store.meta;
+          const github = new GitHub({ repo, token });
+          if (verified !== repo) {
+            await github.assertPrivate();
+            verified = repo;
+          }
+          await sync(store, github);
+        });
         setStatus('ok');
       } catch (err) {
         if (!err.kind) console.error(err);
@@ -100,8 +133,7 @@ async function runSync() {
       }
     } while (again);
   })();
-  await running;
-  running = null;
+  try { await running; } finally { running = null; }
 }
 
 function setStatus(state, message = '') {
@@ -437,6 +469,7 @@ function conflictsPage(s) {
   if (!s.conflicts.length) return overviewFallback(s);
   const show = ([key], v) => {
     if (v === undefined || v === null || v === '') return 'leer';
+    if (['date', 'archived', 'start'].includes(key) && typeof v !== 'string') return JSON.stringify(v);
     if (key === 'amount' || key === 'targets') return formatChf(v);
     if (key === 'budget') return s.budgets.find((b) => b.id === v)?.name ?? 'unbekannt';
     if (key === 'date') return formatDate(v);
@@ -466,6 +499,16 @@ function conflictsPage(s) {
 
 // ---- Einstellungen ----
 
+const SIGN_OUT = 'Abmelden und Daten löschen';
+
+/** Was beim Löschen der Daten auf diesem Gerät verloren geht. */
+function lossText() {
+  const { pending, conflicts } = store.snapshot();
+  const open = pending + conflicts.length;
+  if (!open) return 'Im Daten-Repo bleibt alles erhalten.';
+  return `ACHTUNG: ${open === 1 ? '1 Änderung ist' : `${open} Änderungen sind`} noch nicht synchronisiert und ${open === 1 ? 'geht' : 'gehen'} endgültig verloren.`;
+}
+
 function settingsPage(s) {
   const first = !store.meta.author;
   const owner = /^([^.]+)\.github\.io$/.exec(location.hostname)?.[1];
@@ -483,7 +526,26 @@ function settingsPage(s) {
     const t = token.value.trim();
     if (t && !/^[\w.-]+\/[\w.-]+$/.test(r)) return invalid(repo, 'Format: konto/repo');
     if (t && !/^[\x21-\x7e]+$/.test(t)) return invalid(token, 'Der Token enthält ungültige Zeichen');
-    await store.setMeta({ author: author.value.trim(), repo: r, token: t });
+    const meta = { author: author.value.trim(), repo: r, token: t };
+    if (store.isForeign(r)) {
+      // Sonst landeten offene Änderungen aus dem alten Repo im neuen.
+      if (t) {
+        result.hidden = false;
+        result.textContent = 'Verbindung wird geprüft …';
+        try {
+          await new GitHub({ repo: r, token: t }).assertPrivate();
+        } catch (err) {
+          result.textContent = `${err.message}. Es wurde nichts geändert.`;
+          return;
+        }
+        result.hidden = true;
+      }
+      if (!confirm(`Zu «${r}» wechseln? Die Daten aus «${store.source}» werden von diesem Gerät entfernt. ${lossText()}`)) return;
+      await exclusive(() => store.reset(meta));
+    } else {
+      await store.setMeta({ ...meta, source: store.source });
+    }
+    verified = null;
     navigator.storage?.persist?.();
     if (t) {
       result.hidden = false;
@@ -493,6 +555,25 @@ function settingsPage(s) {
     }
     back();
   });
+
+  const signOut = async (e) => {
+    if (!confirm(`Token, Budgets und Ausgaben von diesem Gerät löschen? ${lossText()}`)) return;
+    const button = e.target;
+    button.disabled = true;
+    button.textContent = 'Wird gelöscht …';
+    try {
+      await exclusive(() => store.reset());
+    } catch (err) {
+      console.error(err);
+      alert('Konnte nicht gelöscht werden. Bitte nochmals versuchen.');
+      button.disabled = false;
+      button.textContent = SIGN_OUT;
+      return;
+    }
+    localStorage.removeItem('lastBudget');
+    history.replaceState(null, '', '#/');
+    location.reload(); // auch im Arbeitsspeicher soll nichts übrig bleiben
+  };
 
   const archived = s.budgets.filter((b) => b.archived);
   return [
@@ -506,6 +587,7 @@ function settingsPage(s) {
       archived.length > 0 && h('section', { class: 'list' }, h('h3', {}, 'Archivierte Budgets'),
         archived.map((b) => link(`#/budget/${b.id}`, { class: 'item' }, h('b', {}, b.name),
           h('span', { class: 'num' }, formatSigned(konto(b, s.expenses, monthOf(today())).balance))))),
+      !first && h('button', { id: 'sign-out', type: 'button', class: 'danger', onclick: signOut }, SIGN_OUT),
       h('footer', {}, h('button', { class: 'primary' }, first ? 'Los gehts' : 'Speichern'))),
   ];
 }
@@ -514,7 +596,9 @@ function settingsPage(s) {
 
 async function start() {
   try {
-    store = await new Store(await IdbBackend.open()).open({ channel: new BroadcastChannel('budgetapp') });
+    store = await new Store(await IdbBackend.open()).open({
+      channel: new BroadcastChannel('budgetapp'), onReset: () => location.reload(),
+    });
   } catch (err) {
     console.error(err);
     app.replaceChildren(h('p', { class: 'empty' }, 'Der Speicher dieses Browsers ist nicht verfügbar. Im privaten Modus funktioniert die App nicht.'));

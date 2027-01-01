@@ -49,19 +49,48 @@ export class Store {
 
   constructor(backend) { this.backend = backend; }
 
-  async open({ channel } = {}) {
-    this.meta = await this.backend.allMeta();
-    for (const e of await this.backend.allEntries()) this.entries.set(e.path, e);
+  /** onReset: Ein anderer Tab hat alles gelöscht oder das Repo gewechselt. */
+  async open({ channel, onReset } = {}) {
+    await this.#load();
     if (channel) {
       // Mehrere offene Tabs auf demselben Stand halten.
       this.#channel = channel;
-      channel.onmessage = async () => {
-        this.meta = await this.backend.allMeta();
-        this.entries = new Map((await this.backend.allEntries()).map((e) => [e.path, e]));
+      channel.onmessage = async ({ data }) => {
+        if (data === 'reset') return onReset?.();
+        await this.#load();
         this.#emit();
       };
     }
     return this;
+  }
+
+  async #load() {
+    this.meta = await this.backend.allMeta();
+    this.entries = new Map((await this.backend.allEntries()).map((e) => [e.path, e]));
+  }
+
+  /** Repo und Token können in einem anderen Tab geändert worden sein, bevor dessen Nachricht hier ankommt. */
+  async loadIfStale() {
+    const { repo, token } = await this.backend.allMeta();
+    if (repo !== this.meta.repo || token !== this.meta.token) await this.#load();
+  }
+
+  /** Das Repo, aus dem die Daten auf diesem Gerät stammen; undefined vor dem ersten Abgleich. */
+  get source() { return this.meta.head ? this.meta.source ?? this.meta.repo : undefined; }
+
+  /** Gehören die Daten auf diesem Gerät zu einem anderen Repo als diesem? GitHub ignoriert Gross-/Kleinschreibung. */
+  isForeign(repo) {
+    return Boolean(repo && this.source && this.source.toLowerCase() !== repo.toLowerCase());
+  }
+
+  /** Alles auf diesem Gerät löschen, auch offene Änderungen, und mit diesen Angaben neu beginnen. */
+  async reset(meta = {}) {
+    await this.backend.reset(meta);
+    this.meta = { ...meta };
+    this.entries = new Map();
+    this.#docs.clear();
+    this.#channel?.postMessage('reset');
+    this.#emit();
   }
 
   onChange(fn) { this.#listeners.add(fn); }
@@ -152,6 +181,7 @@ export class MemoryBackend {
   async allEntries() { return structuredClone([...this.#entries.values()]); }
   async allMeta() { return structuredClone(this.#meta); }
   async setMeta(patch) { Object.assign(this.#meta, structuredClone(patch)); }
+  async reset(meta) { this.#entries.clear(); this.#meta = structuredClone(meta); }
   async update(paths, fn) {
     return paths.map((p) => {
       const e = fn(structuredClone(this.#entries.get(p)), p);
@@ -178,10 +208,10 @@ export class IdbBackend {
     });
   }
 
-  #tx(store, mode, run) {
+  #tx(stores, mode, run) {
     return new Promise((resolve, reject) => {
-      const tx = this.db.transaction(store, mode);
-      const result = run(tx.objectStore(store), tx);
+      const tx = this.db.transaction(stores, mode);
+      const result = run(tx.objectStore([stores].flat()[0]), tx);
       tx.oncomplete = () => resolve(result);
       tx.onerror = tx.onabort = () => reject(tx.error);
     });
@@ -199,6 +229,16 @@ export class IdbBackend {
   setMeta(patch) {
     return this.#tx('meta', 'readwrite', (s) => {
       for (const [k, v] of Object.entries(patch)) s.put(v, k);
+    });
+  }
+
+  /** In einer Transaktion, damit nie alte Daten neben neuen Angaben stehen bleiben. */
+  reset(meta) {
+    return this.#tx(['entries', 'meta'], 'readwrite', (_, tx) => {
+      tx.objectStore('entries').clear();
+      const s = tx.objectStore('meta');
+      s.clear();
+      for (const [k, v] of Object.entries(meta)) s.put(v, k);
     });
   }
 

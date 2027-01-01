@@ -80,3 +80,13 @@ test('Unbrauchbare Dateien werden erkannt', () => {
   assert.ok(M.isDataPath('expenses/2026-12/ab1.json'));
   assert.ok(!M.isDataPath('README.md'));
 });
+
+test('Listen statt Text bei Monaten und Daten sind unbrauchbar', () => {
+  const b = { name: 'x', start: '2026-12', targets: { '2026-12': 1 }, archived: null };
+  const e = { name: 'x', budget: 'b', amount: 1, date: '2026-12-01' };
+  assert.ok(M.readDoc('budgets/a.json', JSON.stringify(b)));
+  assert.ok(M.readDoc('expenses/2026-12/a.json', JSON.stringify(e)));
+  assert.equal(M.readDoc('budgets/a.json', JSON.stringify({ ...b, start: ['2026-12'] })), null);
+  assert.equal(M.readDoc('budgets/a.json', JSON.stringify({ ...b, archived: ['2026-12'] })), null);
+  assert.equal(M.readDoc('expenses/2026-12/a.json', JSON.stringify({ ...e, date: ['2026-12-01'] })), null);
+});

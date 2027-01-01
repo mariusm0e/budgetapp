@@ -17,6 +17,12 @@ Gemeinsame Monatsbudgets in CHF für mehrere Personen. Läuft im Browser und als
 
 Weitere Personen brauchen kein GitHub-Konto. Wem das Daten-Repo gehört, erstellt auch für ihre Geräte je einen Token. Geht ein Gerät verloren, genügt es, dessen Token zu löschen.
 
+Ist das Daten-Repo öffentlich, verweigert die App den Abgleich. Geprüft wird beim Start, beim Speichern der Einstellungen und vor jedem Senden.
+
+Vor dem Weitergeben eines Geräts: Einstellungen → «Abmelden und Daten löschen». Das entfernt Token, Budgets und Ausgaben vom Gerät, das Daten-Repo bleibt unverändert. Den Token danach auch auf GitHub löschen.
+
+Beim Wechsel zu einem anderen Daten-Repo entfernt die App nach Rückfrage die Daten des bisherigen vom Gerät. Was noch nicht synchronisiert ist, geht dabei verloren und landet nicht im neuen Repo.
+
 ## Konflikte
 
 Jede Ausgabe ist eine eigene Datei, neue Ausgaben kommen sich also nie in die Quere. Änderungen an verschiedenen Feldern werden zusammengeführt, Bearbeiten gewinnt gegen Löschen. Nur wenn zwei Personen dasselbe Feld verschieden ändern, fragt die App, welche Version gilt.

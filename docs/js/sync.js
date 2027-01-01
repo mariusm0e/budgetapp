@@ -42,6 +42,8 @@ function commitMessage(files, author) {
 export async function push(store, github, parent) {
   const paths = [...store.entries.values()]
     .filter((e) => isDirty(e) && !hasConflict(e)).slice(0, MAX_FILES).map((e) => e.path);
+  if (!paths.length) return null;
+  await github.assertPrivate(); // jedes Mal: Das Repo kann inzwischen öffentlich geworden sein
   const files = [];
   // Vor dem Senden merken, was gesendet wird: Geht die Antwort verloren, entstehen keine Duplikate.
   await store.update(paths, (e, path) => {

@@ -206,3 +206,83 @@ test('kaputte Datei im Repo stört den Rest nicht', async () => {
   assert.equal(s.broken, 1);
   assert.equal(s.expenses[0].amount, 5);
 });
+
+for (const key of ['__proto__', 'constructor']) {
+  test(`Feld "${key}" im Repo verändert keine globalen Objekte und bleibt erhalten`, async (t) => {
+    t.after(() => { delete Object.prototype.remote; delete Object.remote; });
+    const { gh, a, b } = await pair();
+    const text = JSON.stringify(expense({ amount: 5 })).replace(/}$/, `,"${key}":{"remote":"x"}}`);
+    gh.put(E1, text);
+    await a.sync();
+    assert.equal({}.remote, undefined);
+    assert.equal(Object.remote, undefined);
+    clean(a);
+    assert.equal(gh.tip.files.get(E1), text);
+
+    await a.store.save(E2, expense());
+    await a.store.save(E1, { comment: 'neu' });
+    await a.sync(); await b.sync();
+    clean(a, b);
+    assert.ok(b.get(E2));
+    assert.equal(b.get(E1).comment, 'neu');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(b.get(E1), key).value, { remote: 'x' });
+  });
+}
+
+test('öffentliches Repo: nichts wird gesendet, die Eingaben bleiben', async () => {
+  const { gh, a, b } = await pair();
+  gh.private = false;
+  await a.store.save(E2, expense());
+  const commits = gh.commits.length;
+  await assert.rejects(a.sync(), { kind: 'public' });
+  assert.equal(gh.commits.length, commits);
+  assert.equal(a.store.snapshot().pending, 1);
+  gh.private = true;
+  await a.sync(); await b.sync();
+  clean(a, b);
+  assert.ok(b.get(E2));
+});
+
+test('Repo-Wechsel: nichts aus dem alten Repo landet im neuen', async () => {
+  const { a } = await pair();
+  await a.store.setMeta({ repo: 'o/r', token: 'ok' });
+  await a.store.save(E1, { comment: 'offen' });
+  await a.store.save(E2, expense({ name: 'offen' }));
+  const other = new FakeGitHub();
+  other.put('budgets/b2.json', serialize({ ...budget, name: 'Neu' }));
+  const commits = other.commits.length;
+
+  assert.ok(a.store.isForeign('o/neu'));
+  await a.store.reset({ author: 'A', repo: 'o/neu', token: 'ok' });
+  await sync(a.store, new GitHub({ repo: 'o/neu', token: 'ok', fetch: other.fetch }), { delay: 0 });
+  clean(a);
+  assert.equal(other.commits.length, commits);
+  assert.deepEqual([...a.store.entries.keys()], ['budgets/b2.json']);
+  assert.equal(a.store.source, 'o/neu');
+});
+
+test('Herkunft der Daten', async () => {
+  const { a } = await pair();
+  await a.store.setMeta({ repo: 'o/r' });
+  assert.equal(a.store.isForeign('O/R'), false);
+  assert.equal(a.store.isForeign(''), false);
+  // Repo zwischendurch leer gespeichert: Die Herkunft bleibt bekannt.
+  await a.store.setMeta({ repo: '', source: a.store.source });
+  assert.equal(a.store.isForeign('o/neu'), true);
+  assert.equal(a.store.isForeign('o/r'), false);
+  // Vor dem ersten Abgleich gehört alles noch niemandem und darf ins erste Repo.
+  const fresh = await device(new FakeGitHub(), 'C');
+  await fresh.store.setMeta({ repo: 'o/tippfehler' });
+  assert.equal(fresh.store.isForeign('o/r'), false);
+});
+
+test('Zurücksetzen löscht Daten, Token und Name auch im Speicher', async () => {
+  const { a } = await pair();
+  await a.store.setMeta({ repo: 'o/r', token: 'ok' });
+  await a.store.reset();
+  assert.deepEqual(a.store.meta, {});
+  assert.equal(a.store.entries.size, 0);
+  const reopened = await new Store(a.store.backend).open();
+  assert.deepEqual(reopened.meta, {});
+  assert.equal(reopened.entries.size, 0);
+});

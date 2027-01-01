@@ -123,6 +123,9 @@ export function categories(expenses) {
 // ---- Dateien im Daten-Repo ----
 
 const isInt = Number.isSafeInteger;
+// test() wandelt um: Ohne typeof ginge auch ["2026-12"] als Monat durch.
+const isMonth = (v) => typeof v === 'string' && MONTH.test(v);
+const isDate = (v) => typeof v === 'string' && DATE.test(v);
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 export const isBudgetPath = (path) => path.startsWith('budgets/');
@@ -143,12 +146,12 @@ export function readDoc(path, text) {
   try { d = JSON.parse(text); } catch { return null; }
   if (!isObject(d) || typeof d.name !== 'string') return null;
   if (isBudgetPath(path)) {
-    const ok = MONTH.test(d.start) && isObject(d.targets) &&
-      Object.entries(d.targets).every(([m, v]) => MONTH.test(m) && isInt(v)) &&
-      (d.archived == null || MONTH.test(d.archived));
+    const ok = isMonth(d.start) && isObject(d.targets) &&
+      Object.entries(d.targets).every(([m, v]) => isMonth(m) && isInt(v)) &&
+      (d.archived == null || isMonth(d.archived));
     if (!ok) return null;
   } else {
-    if (typeof d.budget !== 'string' || !isInt(d.amount) || !DATE.test(d.date)) return null;
+    if (typeof d.budget !== 'string' || !isInt(d.amount) || !isDate(d.date)) return null;
     for (const k of ['category', 'comment', 'by']) if (typeof d[k] !== 'string') d[k] = '';
   }
   return { ...d, id: idOf(path), path };

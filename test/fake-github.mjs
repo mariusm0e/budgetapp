@@ -5,6 +5,7 @@ export class FakeGitHub {
   constructor() {
     this.commits = [{ oid: 'c0', files: new Map([['README.md', '# Daten\n']]), message: 'init' }];
     this.token = 'ok';
+    this.private = true;
     this.offline = false;
     this.loseNextCommitResponse = false;
     this.beforeCommit = null; // einmaliger Eingriff direkt vor dem nächsten Commit
@@ -32,6 +33,7 @@ export class FakeGitHub {
     const auth = headers.Authorization ?? headers.authorization;
     if (auth !== `Bearer ${this.token}`) return [401, { message: 'Bad credentials' }];
     const { pathname } = new URL(url);
+    if (method === 'GET' && /^\/repos\/[^/]+\/[^/]+$/.test(pathname)) return [200, { private: this.private }];
     if (method === 'GET' && pathname.includes('/git/ref/heads/')) return [200, { object: { sha: this.tip.oid } }];
     if (method === 'GET' && pathname.includes('/git/trees/')) {
       const commit = this.commits.find((c) => c.oid === pathname.split('/').at(-1));

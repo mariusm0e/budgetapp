@@ -14,12 +14,13 @@ function flatten(doc) {
 }
 
 function unflatten(map) {
-  const doc = {};
+  // Ohne Prototyp: Schlüssel wie "__proto__" aus dem Repo bleiben gewöhnliche Felder.
+  const doc = Object.create(null);
   for (const [key, v] of map) {
     if (v === undefined) continue;
     const [k, k2] = JSON.parse(key);
     if (k2 === undefined) doc[k] = v;
-    else (doc[k] ??= {})[k2] = v;
+    else (doc[k] ??= Object.create(null))[k2] = v;
   }
   return doc;
 }

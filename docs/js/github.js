@@ -2,7 +2,7 @@
 
 const API = 'https://api.github.com';
 
-/** kind: offline | auth | access | empty | limit | stale | other */
+/** kind: offline | auth | access | public | empty | limit | stale | other */
 export class GitHubError extends Error {
   constructor(kind, message) { super(message); this.kind = kind; }
 }
@@ -74,6 +74,14 @@ export class GitHub {
     if (type === 'NOT_FOUND') throw new GitHubError('access', 'Repo nicht gefunden oder Token ohne Zugriff');
     if (/RATE_LIMIT/.test(type)) throw new GitHubError('limit', 'GitHub-Limit erreicht, später nochmals versuchen');
     throw new GitHubError('other', `GitHub-Fehler: ${message}`);
+  }
+
+  /** Budgets und Ausgaben gehören nie in ein Repo, das alle lesen können. */
+  async assertPrivate() {
+    const repo = await this.#request('GET', `/repos/${this.owner}/${this.name}`);
+    if (!repo.private) {
+      throw new GitHubError('public', 'Das Repo ist öffentlich, es wird nicht synchronisiert. Bitte auf GitHub auf privat stellen');
+    }
   }
 
   async head() {
